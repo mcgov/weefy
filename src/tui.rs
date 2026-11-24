@@ -30,7 +30,6 @@ mod color {
     pub const BLUE: u8 = 1;
     pub const CYAN: u8 = 3;
     pub const LIGHTGRAY: u8 = 7;
-    pub const DARKGRAY: u8 = 8;
     pub const LIGHTGREEN: u8 = 10;
     pub const LIGHTCYAN: u8 = 11;
     pub const LIGHTRED: u8 = 12;
@@ -39,17 +38,21 @@ mod color {
 }
 
 /// The palette.
+///
+/// Dark grey is left out on purpose: EDK II's graphics console draws it as
+/// (0x10, 0x10, 0x10), which on black cannot be read. Secondary text is
+/// cyan instead, and an unfocused border is the normal grey.
 pub mod st {
     use super::Style;
     use super::color::*;
     pub const NORMAL: Style = Style::new(LIGHTGRAY, BLACK);
-    pub const DIM: Style = Style::new(DARKGRAY, BLACK);
+    pub const DIM: Style = Style::new(CYAN, BLACK);
     pub const BRIGHT: Style = Style::new(WHITE, BLACK);
     pub const HEAD: Style = Style::new(YELLOW, BLACK);
     pub const KEY: Style = Style::new(LIGHTCYAN, BLACK);
     pub const GOOD: Style = Style::new(LIGHTGREEN, BLACK);
     pub const BAD: Style = Style::new(LIGHTRED, BLACK);
-    pub const BORDER: Style = Style::new(DARKGRAY, BLACK);
+    pub const BORDER: Style = Style::new(LIGHTGRAY, BLACK);
     pub const BORDER_FOCUS: Style = Style::new(LIGHTCYAN, BLACK);
     pub const TITLE: Style = Style::new(BLACK, CYAN);
     pub const TITLE_BRIGHT: Style = Style::new(WHITE, CYAN);
