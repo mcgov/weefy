@@ -96,6 +96,16 @@ fn image_name(image: &LoadedImage) -> String {
     }
 }
 
+/// The name of the image on a handle, if the handle is an image's.
+pub fn image_name_of(handle: Handle) -> Option<String> {
+    util::open::<LoadedImage>(handle).map(|image| image_name(&image))
+}
+
+/// One line that says what a handle is.
+pub fn describe(handle: Handle) -> String {
+    summary(handle, &protocols(handle))
+}
+
 /// Every image in memory, for telling which one an address belongs to.
 pub fn images() -> Vec<Image> {
     let Ok(hs) = boot::locate_handle_buffer(SearchType::ByProtocol(&LoadedImage::GUID)) else {
@@ -120,7 +130,6 @@ fn protocols(handle: Handle) -> Vec<Guid> {
         .unwrap_or_default()
 }
 
-/// One line that says what a handle is.
 fn summary(handle: Handle, protos: &[Guid]) -> String {
     let has = |g: &Guid| protos.contains(g);
     if has(&LoadedImage::GUID) {

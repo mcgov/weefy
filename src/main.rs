@@ -10,6 +10,7 @@ mod art;
 mod bootopt;
 mod bootview;
 mod capsule;
+mod drivers;
 mod guid_names;
 mod guids;
 mod handles;
@@ -20,6 +21,7 @@ mod pixel;
 mod secboot;
 mod services;
 mod systab;
+mod tpm;
 mod tui;
 mod util;
 mod vars;
@@ -147,9 +149,11 @@ enum Act {
     RuntimeServices,
     Handles,
     Protocols,
+    Drivers,
     Variables,
     Memory,
     Console,
+    Tpm,
     SecureBoot,
     Capsules,
     Boot,
@@ -246,6 +250,12 @@ fn menu_page(doc: &mut Doc, act: Act, config: &Config) {
             doc.blank();
             doc.dim("GUIDs are named from edk2's public declarations; the ones a firmware vendor keeps private stay as numbers.");
         }
+        Act::Drivers => {
+            doc.p("The handle database by who is in charge: each driver the firmware loaded, the controllers it manages and the child handles it made from them.");
+            doc.blank();
+            doc.kv("Drivers", drivers::summary());
+            doc.dim("Most drivers in a firmware image manage nothing: they wait for a device they know.");
+        }
         Act::Variables => {
             doc.p("The firmware's settings store: BootOrder and the boot options, the Secure Boot keys, the console devices, and whatever the firmware vendor and your OS have left there.");
             doc.blank();
@@ -263,6 +273,13 @@ fn menu_page(doc: &mut Doc, act: Act, config: &Config) {
                 doc.kv("Current mode", format!("{} x {} characters", m.cols, m.rows));
             }
             doc.dim("If the text is small or the screen feels cramped, switch modes here.");
+        }
+        Act::Tpm => {
+            doc.p("Measured boot: the TPM this firmware talks to, the log of everything it measured while starting, and the registers (PCRs) those measurements went into, read from the TPM itself.");
+            doc.blank();
+            doc.p("Secure Boot refuses what it doesn't trust. Measured boot refuses nothing and records everything, this program included.");
+            doc.blank();
+            doc.kv("TPM", tpm::summary());
         }
         Act::SecureBoot => {
             doc.p("Secure Boot from both sides: the keys this firmware holds, how this program is signed, and what LoadImage() says to a signed, an unsigned and a tampered image.");
@@ -329,7 +346,7 @@ fn main() -> Status {
         Intro::Auto => !intro::skip_is_set(),
     };
     if wanted && !stage2 {
-        intro::play(&mut scr, config.default.as_deref());
+        intro::play(&mut scr, config.default.as_deref(), false);
     }
 
     let boot_label = match bootview::default_title(config.default.as_deref()) {
@@ -338,7 +355,7 @@ fn main() -> Status {
     };
     let mut state = BrowseState::default();
     loop {
-        let menu: [(Option<Act>, String); 19] = [
+        let menu: [(Option<Act>, String); 21] = [
             (None, "Start here".into()),
             (Some(Act::Tour), "Take the tour".into()),
             (Some(Act::Intro), "Meet Dr. Weefy".into()),
@@ -349,9 +366,11 @@ fn main() -> Status {
             (Some(Act::RuntimeServices), "Runtime services".into()),
             (Some(Act::Handles), "Handles".into()),
             (Some(Act::Protocols), "Protocols".into()),
+            (Some(Act::Drivers), "Drivers".into()),
             (Some(Act::Variables), "Variables".into()),
             (Some(Act::Memory), "Memory map".into()),
             (Some(Act::Console), "Console".into()),
+            (Some(Act::Tpm), "TPM and measured boot".into()),
             (None, "Try it".into()),
             (Some(Act::SecureBoot), "Secure Boot lab".into()),
             (Some(Act::Capsules), "Capsules and firmware updates".into()),
@@ -390,7 +409,7 @@ fn main() -> Status {
         };
         match act {
             Some(Act::Tour) => learn::run(&mut scr),
-            Some(Act::Intro) => intro::play(&mut scr, config.default.as_deref()),
+            Some(Act::Intro) => intro::play(&mut scr, config.default.as_deref(), intro::skip_is_set()),
             Some(Act::SkipIntro) => {
                 if let Err(e) = intro::set_skip(!intro::skip_is_set()) {
                     tui::notice(
@@ -409,7 +428,9 @@ fn main() -> Status {
             Some(Act::RuntimeServices) => services::run_runtime(&mut scr),
             Some(Act::Handles) => handles::run_handles(&mut scr),
             Some(Act::Protocols) => handles::run_protocols(&mut scr),
+            Some(Act::Drivers) => drivers::run(&mut scr),
             Some(Act::Variables) => vars::run(&mut scr),
+            Some(Act::Tpm) => tpm::run(&mut scr),
             Some(Act::Memory) => memmap::run(&mut scr),
             Some(Act::Console) => memmap::run_console(&mut scr),
             Some(Act::SecureBoot) => secboot::run(&mut scr),

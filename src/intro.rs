@@ -3,10 +3,13 @@
 //! boot. It plays on the first run; "[skip dialogue]" on the main menu
 //! stores a variable that keeps it from playing again.
 //!
+//! Asking for it from the menu after choosing to skip it finds Weefy in a
+//! poor way first: he took it personally.
+//!
 //! On a console with a display it is a cartoon, drawn by `art` and shown
 //! through `pixel`. On a serial console the same lines are message boxes.
 
-use crate::art::{self, Mood, Wall};
+use crate::art::{self, Mood, Slump, Wall};
 use crate::bootopt::{self, Source};
 use crate::pixel::{Canvas, Display};
 use crate::tui::{self, Doc, Key, Screen, st};
@@ -34,6 +37,13 @@ const COLUMNS: usize = 47;
 const PAUSE: u32 = 30;
 /// The least time the wall display spends looking for an OS, in ticks.
 const LOOKING: u32 = 45;
+/// When he has been snubbed: how long he sits looking out of the window,
+/// stands with his back to you, and turns before speaking, in ticks.
+const SITTING: u32 = 75;
+const STANDING: u32 = 18;
+const TURNED: u32 = 10;
+/// How long "10 minutes later" stays up, in ticks.
+const LATER: u32 = 80;
 
 pub fn skip_is_set() -> bool {
     runtime::get_variable_boxed(&util::cstring16(SKIP_VAR), &VariableVendor(WEEFY_VARS)).is_ok_and(|(data, _)| data.first() == Some(&1))
@@ -54,22 +64,55 @@ pub fn set_skip(on: bool) -> uefi::Result {
     }
 }
 
+/// Where a line is said.
+#[derive(Clone)]
+enum Room {
+    /// The lab, with something on the wall display.
+    Lab(Wall),
+    /// The lab he let go, after being snubbed.
+    Messy,
+}
+
 /// One screen of dialogue.
 struct Say {
     mood: Mood,
-    wall: Wall,
+    room: Room,
     text: String,
-    /// After a pause, a change of mood and something more.
-    then: Option<(Mood, String)>,
+    /// Each after a pause, on a line of its own: a mood and something more.
+    then: Vec<(Mood, String)>,
 }
 
 fn say(mood: Mood, text: &str) -> Say {
     Say {
         mood,
-        wall: Wall::Phases,
+        room: Room::Lab(Wall::Phases),
         text: text.into(),
-        then: None,
+        then: Vec::new(),
     }
+}
+
+/// A line in the messy lab.
+fn sulk(mood: Mood, text: &str) -> Say {
+    Say {
+        room: Room::Messy,
+        ..say(mood, text)
+    }
+}
+
+/// What he says when you come back after skipping him.
+fn snubbed_lines() -> Vec<Say> {
+    alloc::vec![
+        sulk(Mood::Tired, "Oh."),
+        sulk(Mood::Sad, "You again."),
+        sulk(Mood::Sad, "..."),
+        sulk(Mood::Sad, "..."),
+        sulk(Mood::Annoyed, "I thought you didn't want to talk to me anymore."),
+        sulk(Mood::Annoyed, "..."),
+        Say {
+            then: alloc::vec![(Mood::Neutral, "You're here.".into()), (Mood::Neutral, "I just need a moment.".into())],
+            ..sulk(Mood::Neutral, "Well.")
+        },
+    ]
 }
 
 fn opening() -> Vec<Say> {
@@ -126,22 +169,22 @@ fn closing(found: &Option<Found>) -> Vec<Say> {
     match found {
         Some(f) => out.push(Say {
             mood: Mood::Happy,
-            wall: wall.clone(),
+            room: Room::Lab(wall.clone()),
             text: format!("Great! I can see you have installed {}.", clip(&f.name, 60)),
-            then: None,
+            then: Vec::new(),
         }),
         None => out.push(Say {
             mood: Mood::Meh,
-            wall: wall.clone(),
+            room: Room::Lab(wall.clone()),
             text: "Oh. Well... That's ok! It's fine.".into(),
-            then: Some((Mood::Annoyed, "it's fine.".into())),
+            then: alloc::vec![(Mood::Annoyed, "it's fine.".into())],
         }),
     }
     out.push(Say {
         mood: Mood::Happy,
-        wall,
+        room: Room::Lab(wall),
         text: "Well, feel free to look around!".into(),
-        then: None,
+        then: Vec::new(),
     });
     out.push(say(Mood::Serious, "You can skip this dialogue in the future, if you want. Select [skip dialogue] from the menu."));
     out.push(say(Mood::Meh, "You don't have to."));
@@ -150,11 +193,12 @@ fn closing(found: &Option<Found>) -> Vec<Say> {
 }
 
 /// Plays the intro, then gives the console back to the text screens.
-pub fn play(scr: &mut Screen, prefer: Option<&str>) {
+/// `snubbed`: the user chose to skip it and came back anyway.
+pub fn play(scr: &mut Screen, prefer: Option<&str>, snubbed: bool) {
     tui::drain_keys();
     match Display::open() {
-        Some(display) => cartoon(display, prefer),
-        None => plain(scr, prefer),
+        Some(display) => cartoon(display, prefer, snubbed),
+        None => plain(scr, prefer, snubbed),
     }
     tui::drain_keys();
     scr.reset();
@@ -202,25 +246,61 @@ fn length(lines: &[String]) -> usize {
     lines.iter().map(|l| l.chars().count()).sum()
 }
 
-/// One screen of dialogue, typed out a character a tick. A key finishes the
-/// typing, or moves on if it has finished. False: Esc, skip the rest.
-fn speak(stage: &mut Stage, s: &Say) -> bool {
-    let first = tui::wrap(&s.text, COLUMNS);
-    let second = s.then.as_ref().map(|(_, text)| tui::wrap(text, COLUMNS)).unwrap_or_default();
-    let (total, total2) = (length(&first), length(&second));
-    // Characters shown of each part, and how long the pause has lasted.
-    let (mut shown, mut shown2, mut paused) = (0, 0, 0);
-    loop {
-        let turned = s.then.is_some() && paused >= PAUSE;
-        let mood = match &s.then {
-            Some((mood, _)) if turned => *mood,
-            _ => s.mood,
-        };
-        let done = shown >= total && (s.then.is_none() || shown2 >= total2);
+/// Shows a picture for some ticks, or until a key. False: Esc.
+fn hold(stage: &mut Stage, ticks: u32, draw: &dyn Fn(&mut Canvas, u32)) -> bool {
+    for _ in 0..ticks {
         let frame = stage.frame();
-        art::lab(&mut stage.canvas, frame, mood, &s.wall);
-        write(&mut stage.canvas, &first, 0, shown);
-        write(&mut stage.canvas, &second, first.len(), shown2);
+        draw(&mut stage.canvas, frame);
+        match stage.step() {
+            Some(Key::Esc) => return false,
+            Some(_) => return true,
+            None => {}
+        }
+    }
+    true
+}
+
+/// A picture going to black (`out`) or coming back from it. False: Esc.
+fn fade(stage: &mut Stage, out: bool, draw: &dyn Fn(&mut Canvas, u32)) -> bool {
+    for i in 0..=8 {
+        let frame = stage.frame();
+        draw(&mut stage.canvas, frame);
+        art::darken(&mut stage.canvas, if out { i * 2 } else { 16 - i * 2 });
+        for _ in 0..2 {
+            if stage.step() == Some(Key::Esc) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// One screen of dialogue, typed out a character a tick, each further part
+/// after a pause. A key finishes the typing, or moves on if it has
+/// finished. False: Esc, skip the rest.
+fn speak(stage: &mut Stage, s: &Say) -> bool {
+    let mut parts = alloc::vec![(s.mood, tui::wrap(&s.text, COLUMNS))];
+    parts.extend(s.then.iter().map(|(mood, text)| (*mood, tui::wrap(text, COLUMNS))));
+    let totals: Vec<usize> = parts.iter().map(|(_, lines)| length(lines)).collect();
+    let last = parts.len() - 1;
+    // The part being typed, how much of it is shown, and how long the
+    // pause before it has lasted (the first has none).
+    let (mut part, mut shown, mut paused) = (0, 0, PAUSE);
+    loop {
+        let done = part == last && shown >= totals[last];
+        // During a pause the face is still the last part's.
+        let mood = parts[if paused < PAUSE { part - 1 } else { part }].0;
+        let frame = stage.frame();
+        match &s.room {
+            Room::Lab(wall) => art::lab(&mut stage.canvas, frame, mood, wall),
+            Room::Messy => art::messy(&mut stage.canvas, frame, Slump::Facing(mood)),
+        }
+        let mut row = 0;
+        for (i, (_, lines)) in parts.iter().enumerate() {
+            let count = if i < part { totals[i] } else if i == part { shown } else { 0 };
+            write(&mut stage.canvas, lines, row, count);
+            row += lines.len();
+        }
         if done && stage.frame() % 4 < 2 {
             art::more(&mut stage.canvas);
         }
@@ -228,21 +308,42 @@ fn speak(stage: &mut Stage, s: &Say) -> bool {
             Some(Key::Esc) => return false,
             Some(_) if done => return true,
             Some(_) => {
-                shown = total;
-                if s.then.is_some() {
-                    paused = PAUSE;
-                    shown2 = total2;
-                }
+                part = last;
+                shown = totals[last];
+                paused = PAUSE;
             }
-            None if shown < total => shown += 1,
-            None if s.then.is_some() && paused < PAUSE => paused += 1,
-            None if shown2 < total2 => shown2 += 1,
+            None if paused < PAUSE => paused += 1,
+            None if shown < totals[part] => shown += 1,
+            None if part < last => {
+                part += 1;
+                shown = 0;
+                paused = 0;
+            }
             None => {}
         }
     }
 }
 
-fn cartoon(display: Display, prefer: Option<&str>) {
+/// The lab let go, Weefy at the window; he gets up, turns, says his piece,
+/// and asks for a moment. Ten minutes later, all is as it was. False: Esc.
+fn sulking(stage: &mut Stage) -> bool {
+    if !hold(stage, SITTING, &|g, f| art::messy(g, f, Slump::Sitting))
+        || !hold(stage, STANDING, &|g, f| art::messy(g, f, Slump::Standing))
+        || !hold(stage, TURNED, &|g, f| art::messy(g, f, Slump::Facing(Mood::Tired)))
+    {
+        return false;
+    }
+    for s in snubbed_lines() {
+        if !speak(stage, &s) {
+            return false;
+        }
+    }
+    fade(stage, true, &|g, f| art::messy(g, f, Slump::Facing(Mood::Neutral)))
+        && hold(stage, LATER, &|g, _| art::later(g))
+        && fade(stage, false, &|g, f| art::lab(g, f, Mood::Happy, &Wall::Phases))
+}
+
+fn cartoon(display: Display, prefer: Option<&str>, snubbed: bool) {
     let mut stage = Stage {
         display,
         canvas: Canvas::new(),
@@ -261,6 +362,9 @@ fn cartoon(display: Display, prefer: Option<&str>) {
             Some(_) => break,
             None => {}
         }
+    }
+    if snubbed && !sulking(&mut stage) {
+        return;
     }
     for s in opening() {
         if !speak(&mut stage, &s) {
@@ -302,25 +406,38 @@ fn mood_name(mood: Mood) -> &'static str {
         Mood::Serious => "serious",
         Mood::Meh => "mildly displeased",
         Mood::Annoyed => "visibly annoyed",
+        Mood::Tired => "tired",
+        Mood::Sad => "sad",
+        Mood::Neutral => "neutral",
     }
 }
 
 /// The dialogue as message boxes, for a console with no display.
-fn plain(scr: &mut Screen, prefer: Option<&str>) {
+fn plain(scr: &mut Screen, prefer: Option<&str>, snubbed: bool) {
     scr.clear();
     tui::title_bar(scr, "Weefy teaches UEFI, with Dr. Weefy Fulgens");
     let hints = [("Enter", "Next"), ("Esc", "Skip")];
-    let mut lines = opening();
-    lines.extend(closing(&look_for_os(prefer)));
-    for s in lines {
-        let key = tui::message(
+    let note = |scr: &mut Screen, text: &str| {
+        tui::message(
+            scr,
+            "Dr. Weefy Fulgens",
+            &|w| {
+                let mut d = Doc::new(w);
+                d.dim(text);
+                d
+            },
+            &hints,
+        )
+    };
+    let show = |scr: &mut Screen, s: &Say| {
+        tui::message(
             scr,
             "Dr. Weefy Fulgens",
             &|w| {
                 let mut d = Doc::new(w);
                 d.dim(&format!("[weefy {}]", mood_name(s.mood)));
                 d.styled(st::BRIGHT, &s.text);
-                if let Some((mood, text)) = &s.then {
+                for (mood, text) in &s.then {
                     d.blank();
                     d.dim(&format!("[weefy {}]", mood_name(*mood)));
                     d.styled(st::BRIGHT, text);
@@ -328,8 +445,25 @@ fn plain(scr: &mut Screen, prefer: Option<&str>) {
                 d
             },
             &hints,
-        );
-        if key == Key::Esc {
+        )
+    };
+    if snubbed {
+        if note(scr, "[The lab is a mess. Dr. Weefy sits in a chair with his back to you, looking out of the window at the rain. He gets up and turns round. He looks tired.]") == Key::Esc {
+            return;
+        }
+        for s in snubbed_lines() {
+            if show(scr, &s) == Key::Esc {
+                return;
+            }
+        }
+        if note(scr, "[10 minutes later]") == Key::Esc {
+            return;
+        }
+    }
+    let mut lines = opening();
+    lines.extend(closing(&look_for_os(prefer)));
+    for s in lines {
+        if show(scr, &s) == Key::Esc {
             return;
         }
     }

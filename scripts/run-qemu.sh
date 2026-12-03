@@ -9,6 +9,7 @@ DISPLAY_MODE=gtk
 FAKE_OS=0
 SECURE_BOOT=0
 KEEP_VARS=0
+TPM=0
 KEYS="$REPO/keys"
 MONITOR=""
 TIMEOUT_CONF=""
@@ -33,7 +34,10 @@ Usage: $0 [options]
   --keys <dir>             the Secure Boot keys; made on first use
                                                               (default: $KEYS)
   --keep-vars              start with the firmware variables the last run left
-                           (enrolled keys included) instead of a blank set
+                           (enrolled keys included) instead of a blank set;
+                           with --tpm, the TPM's stored state as well
+  --tpm                    give the machine a TPM 2.0 (an swtpm started for
+                           this run), for the TPM screen
   --monitor <socket>       put the QEMU monitor on this unix socket
   --conf-timeout <secs>    write weefy.conf with timeout=<secs>
   --conf-default <text>    write weefy.conf with default=<text>
@@ -59,6 +63,7 @@ while [[ $# -gt 0 ]]; do
         --secure-boot) SECURE_BOOT=1; shift ;;
         --keys) KEYS="$2"; shift 2 ;;
         --keep-vars) KEEP_VARS=1; shift ;;
+        --tpm) TPM=1; shift ;;
         --monitor) MONITOR="$2"; shift 2 ;;
         --conf-timeout) TIMEOUT_CONF="$2"; shift 2 ;;
         --conf-default) DEFAULT_CONF="$2"; shift 2 ;;
@@ -77,6 +82,7 @@ die() { echo "error: $*" >&2; exit 1; }
 # in flash only SMM can write; on aarch64 the build whose variables are kept
 # (and their signatures checked) by QEMU's uefi-vars device, in a JSON file.
 BIOS=""
+FW_FORMAT=raw
 case "$ARCH" in
     aarch64) SUFFIX=AA64; CODE="$FW_DIR/aarch64/QEMU_EFI-pflash.raw"; VARS="$FW_DIR/aarch64/vars-template-pflash.raw"
              SHELL_EFI="$FW_DIR/aarch64/Shell.efi"
@@ -85,7 +91,12 @@ case "$ARCH" in
              fi ;;
     x86_64)  SUFFIX=X64;  CODE="$FW_DIR/ovmf/OVMF_CODE.fd"; VARS="$FW_DIR/ovmf/OVMF_VARS.fd"
              SHELL_EFI="$FW_DIR/ovmf/Shell.efi"
-             [[ "$SECURE_BOOT" == 1 ]] && CODE="$FW_DIR/ovmf/OVMF_CODE.secboot.fd" ;;
+             [[ "$SECURE_BOOT" == 1 ]] && CODE="$FW_DIR/ovmf/OVMF_CODE.secboot.fd"
+             # The 2 MiB builds have no TPM drivers; the 4 MiB ones do.
+             if [[ "$TPM" == 1 ]]; then
+                 FW_FORMAT=qcow2; CODE="$FW_DIR/ovmf/OVMF_CODE_4M.qcow2"; VARS="$FW_DIR/ovmf/OVMF_VARS_4M.qcow2"
+                 [[ "$SECURE_BOOT" == 1 ]] && CODE="$FW_DIR/ovmf/OVMF_CODE_4M.secboot.qcow2"
+             fi ;;
     *) die "--arch must be aarch64 or x86_64" ;;
 esac
 [[ "$DISPLAY_MODE" =~ ^(gtk|none|serial)$ ]] || die "--display must be gtk, none or serial"
@@ -94,6 +105,7 @@ for f in "$CODE" "$VARS"; do
     [[ -f "$f" ]] || die "$f not found (install edk2-ovmf / edk2-aarch64, or pass --firmware-dir)"
 done
 command -v "qemu-system-$ARCH" >/dev/null || die "qemu-system-$ARCH not found"
+[[ "$TPM" != 1 ]] || command -v swtpm >/dev/null || die "swtpm not found (needed for --tpm)"
 
 (cd "$REPO" && cargo build --release --target "$ARCH-unknown-uefi")
 
@@ -126,6 +138,7 @@ fi
 # The variable store: a blank one unless the last run's is wanted. One per
 # firmware kind, since their formats differ.
 vars="$work/vars.fd"
+[[ "$FW_FORMAT" == raw ]] || vars="$work/vars.$FW_FORMAT"
 [[ "$SECURE_BOOT" == 1 ]] && vars="$work/vars-secboot.${VARS##*.}"
 if [[ "$KEEP_VARS" != 1 || ! -f "$vars" ]]; then
     cp -f "$VARS" "$vars"
@@ -138,8 +151,8 @@ args=(-m "$MEM"
 if [[ -n "$BIOS" ]]; then
     args+=(-bios "$BIOS" -device "uefi-vars-sysbus,jsonfile=$vars")
 else
-    args+=(-drive "if=pflash,format=raw,readonly=on,file=$CODE"
-           -drive "if=pflash,format=raw,file=$vars")
+    args+=(-drive "if=pflash,format=$FW_FORMAT,readonly=on,file=$CODE"
+           -drive "if=pflash,format=$FW_FORMAT,file=$vars")
 fi
 # Without Secure Boot a restart ends the run, which suits a quick look. The
 # lab needs restarts to come back up with the keys just enrolled.
@@ -186,4 +199,32 @@ elif [[ "$DISPLAY_MODE" != serial ]]; then
     args+=(-monitor none)
 fi
 
-exec "qemu-system-$ARCH" "${args[@]}"
+[[ "$TPM" == 1 ]] || exec "qemu-system-$ARCH" "${args[@]}"
+
+# The TPM is a second program, swtpm, which QEMU talks to over a socket. Its
+# stored state (seeds, NV indexes) is blank unless the last run's is wanted;
+# the PCRs start from zero on every run either way, as on a real power-on.
+tpm="$work/tpm"
+[[ "$KEEP_VARS" == 1 ]] || rm -rf "$tpm"
+mkdir -p "$tpm"
+rm -f "$tpm/sock"
+swtpm socket --tpm2 --tpmstate "dir=$tpm" --ctrl "type=unixio,path=$tpm/sock" \
+    --log "file=$tpm/swtpm.log" &
+swtpm_pid=$!
+trap 'kill "$swtpm_pid" 2>/dev/null || true' EXIT
+for _ in $(seq 50); do
+    [[ -S "$tpm/sock" ]] && break
+    kill -0 "$swtpm_pid" 2>/dev/null || die "swtpm didn't start; see $tpm/swtpm.log"
+    sleep 0.1
+done
+[[ -S "$tpm/sock" ]] || die "swtpm didn't open $tpm/sock; see $tpm/swtpm.log"
+# On x86 the TPM is at a fixed address on the LPC bus; the virt machine has
+# it as a platform device, described to the firmware in the device tree.
+case "$ARCH" in
+    aarch64) tpm_device=tpm-tis-device ;;
+    *)       tpm_device=tpm-tis ;;
+esac
+args+=(-chardev "socket,id=chrtpm,path=$tpm/sock"
+       -tpmdev emulator,id=tpm0,chardev=chrtpm
+       -device "$tpm_device,tpmdev=tpm0")
+"qemu-system-$ARCH" "${args[@]}"

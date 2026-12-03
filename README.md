@@ -20,10 +20,16 @@ It is a text UI in the firmware's own console (a display or a serial port):
   address is inside.
 - **Handles / Protocols**: the handle database from both directions, with
   about 950 GUIDs named and the common protocols explained.
+- **Drivers**: every driver the firmware loaded, the controllers each one
+  manages and the child handles it made from them, and the same from the
+  controller's side.
 - **Variables**: every variable, read-only, with the standard ones decoded
   (boot options, BootOrder, Secure Boot keys, console paths).
 - **Memory map**: every range and a summary by type.
 - **Console**: the text modes (switchable) and the framebuffer.
+- **TPM and measured boot**: what the firmware says about the TPM, a summary
+  of the event log it kept while starting, and PCRs 0 to 7 read from the TPM
+  itself in every active bank.
 - **Secure Boot lab**: the keys the firmware holds, how weefy itself is
   signed, and what `LoadImage()` says to a signed, an unsigned and a tampered
   image. On a machine in Setup Mode it enrols keys you made, which turns
@@ -62,7 +68,11 @@ Tested:
       to find, `[skip dialogue]` kept across a restart, and the text
       version on a serial-only console (aarch64)
 
+    - the Drivers screen and, with `--tpm`, the TPM screen on both
+
 Untested:
+- The TPM screen on a real TPM (only swtpm so far), and on firmware whose
+  event log is truncated or that has only a TPM 1.2
 - The Capsules screen on firmware that does capsule updates: the ESRT and
   Firmware Management Protocol pages, the result variables, and the test
   capsule surviving a reset
@@ -83,8 +93,9 @@ scripts/run-qemu.sh --display serial           # console on this terminal (Ctrl-
 ```
 
 `--fake-os` adds a second disk whose loaders are the UEFI Shell, so there is
-something to boot; type `exit` in the shell to come back. `--help` lists the
-rest.
+something to boot; type `exit` in the shell to come back. `--tpm` gives the
+machine a TPM 2.0 (it needs swtpm, and on x86_64 the 4 MiB OVMF build, since
+the 2 MiB one has no TPM drivers). `--help` lists the rest.
 
 ### Orange Pi 5 Ultra
 
@@ -244,8 +255,8 @@ the volatile `BootCurrent` variable when it starts a boot option; and
 - `src/learn.rs`: the tour
 - `src/intro.rs`, `art.rs`, `pixel.rs`: the intro, its pictures, and the
   canvas and font they are drawn with
-- `src/systab.rs`, `services.rs`, `handles.rs`, `vars.rs`, `memmap.rs`: the
-  inspection screens
+- `src/systab.rs`, `services.rs`, `handles.rs`, `drivers.rs`, `vars.rs`,
+  `memmap.rs`, `tpm.rs`: the inspection screens
 - `src/secboot.rs`: the Secure Boot lab
 - `src/capsule.rs`: capsules and firmware updates
 - `src/bootopt.rs`, `bootview.rs`: finding what can be booted, booting it

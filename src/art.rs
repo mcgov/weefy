@@ -2,7 +2,7 @@
 //! rectangles, ellipses and lines every time they are shown. There are no
 //! image files; an animation frame is the same drawing with a different `f`.
 
-use crate::pixel::{Canvas, round, sin, text_width};
+use crate::pixel::{Canvas, H, W, round, sin, text_width};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Mood {
@@ -12,6 +12,12 @@ pub enum Mood {
     Meh,
     /// Visibly annoyed.
     Annoyed,
+    /// Worn out: heavy lids.
+    Tired,
+    /// Brows up in the middle, eyes down.
+    Sad,
+    /// Nothing much either way.
+    Neutral,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -32,6 +38,8 @@ pub struct Pose {
     pub target: (i32, i32),
     /// Legs and tail are drawn (they aren't behind the bench).
     pub whole: bool,
+    /// Bags under the eyes and fur sticking up: he hasn't slept.
+    pub tired: bool,
 }
 
 /// Weefy, with his head centred on (`cx`, `cy`). Every shape is placed in
@@ -124,6 +132,9 @@ pub fn weefy(g: &mut Canvas, cx: i32, cy: i32, s: f32, o: &Pose) {
         g.e(x(side * 11.0), y(5.0), sz(6.0), sz(5.0), 10);
     }
     g.e(x(0.0), y(7.0), sz(7.0), sz(5.0), 10);
+    if o.tired {
+        tufts(g, &x, &y, &sz);
+    }
 
     for side in [-1.0f32, 1.0] {
         // The stripe a red panda has from eye to mouth.
@@ -132,7 +143,7 @@ pub fn weefy(g: &mut Canvas, cx: i32, cy: i32, s: f32, o: &Pose) {
         g.e(x(side * 7.0), y(-9.0), sz(3.0), sz(1.6), 10);
         // Mildly displeased, he looks away.
         let ex = x(side * 7.0) + if o.mood == Mood::Meh { t(0.8) } else { 0 };
-        let ey = y(-2.0);
+        let ey = y(-2.0) + if o.mood == Mood::Sad { t(0.8) } else { 0 };
         if o.blink {
             g.r(x(side * 7.0) - sz(2.0), ey, sz(4.0) + 1, t(0.7), 0);
         } else {
@@ -141,6 +152,7 @@ pub fn weefy(g: &mut Canvas, cx: i32, cy: i32, s: f32, o: &Pose) {
             // A lowered lid, for the moods that have had enough.
             let drop = match o.mood {
                 Mood::Annoyed => sz(2.0),
+                Mood::Tired => sz(2.2),
                 Mood::Meh => sz(1.2),
                 _ => 0,
             };
@@ -148,6 +160,9 @@ pub fn weefy(g: &mut Canvas, cx: i32, cy: i32, s: f32, o: &Pose) {
                 g.r(ex - sz(2.0) - 1, ey - sz(2.0) - 1, sz(4.0) + 3, drop + 1, 8);
                 g.r(ex - sz(2.0) - 1, ey - sz(2.0) + drop, sz(4.0) + 3, t(0.6), 6);
             }
+        }
+        if o.tired {
+            g.line(x(side * 4.5), y(2.0), x(side * 9.0), y(2.6), sz(0.3), 6);
         }
         // Glasses, the rims doubled on the large Weefy.
         g.ring(x(side * 7.0), y(-2.0), sz(5.0), 1);
@@ -159,6 +174,11 @@ pub fn weefy(g: &mut Canvas, cx: i32, cy: i32, s: f32, o: &Pose) {
             Mood::Happy => {}
             Mood::Serious => g.line(x(side * 3.5), y(-9.0), x(side * 10.0), y(-9.6), sz(0.45), 6),
             Mood::Annoyed => g.line(x(side * 3.0), y(-7.6), x(side * 10.5), y(-11.0), sz(0.6), 6),
+            // Low and slack.
+            Mood::Tired => g.line(x(side * 3.5), y(-8.4), x(side * 10.0), y(-7.8), sz(0.45), 6),
+            // Raised where they meet.
+            Mood::Sad => g.line(x(side * 3.0), y(-11.4), x(side * 10.0), y(-8.4), sz(0.45), 6),
+            Mood::Neutral => g.line(x(side * 3.5), y(-10.0), x(side * 10.0), y(-10.0), sz(0.45), 6),
             // One flat, one raised.
             Mood::Meh if side < 0.0 => g.line(x(side * 3.5), y(-8.6), x(side * 10.0), y(-9.0), sz(0.45), 6),
             Mood::Meh => g.line(x(side * 3.5), y(-11.0), x(side * 10.0), y(-11.6), sz(0.45), 6),
@@ -176,6 +196,12 @@ pub fn weefy(g: &mut Canvas, cx: i32, cy: i32, s: f32, o: &Pose) {
         }
         Mood::Serious => g.r(x(-2.5), y(8.0), sz(5.0) + 1, t(0.5), 6),
         Mood::Meh => g.line(x(-2.5), y(8.8), x(3.0), y(7.6), sz(0.3), 6),
+        Mood::Tired => g.r(x(-1.8), y(8.4), sz(3.6) + 1, t(0.5), 6),
+        Mood::Sad => {
+            g.line(x(0.0), y(8.0), x(-2.8), y(9.2), sz(0.3), 6);
+            g.line(x(0.0), y(8.0), x(2.8), y(9.2), sz(0.3), 6);
+        }
+        Mood::Neutral => g.r(x(-2.0), y(8.0), sz(4.0) + 1, t(0.5), 6),
         Mood::Annoyed => {
             g.line(x(0.0), y(7.6), x(-3.2), y(9.0), sz(0.35), 6);
             g.line(x(0.0), y(7.6), x(3.2), y(9.0), sz(0.35), 6);
@@ -283,6 +309,7 @@ pub fn title(g: &mut Canvas, f: u32) {
             wave_up: f % 4 < 2,
             target: (0, 0),
             whole: false,
+            tired: false,
         },
     );
     // The bench in front of him, and what is on it.
@@ -440,9 +467,16 @@ pub fn lab(g: &mut Canvas, f: u32, mood: Mood, wall: &Wall) {
             wave_up: f % 4 < 2,
             target: (124, 58),
             whole: true,
+            tired: false,
         },
     );
-    // The dialogue box, his name on one tab and the way out on the other.
+    dialogue_box(g);
+}
+
+/// The dialogue box, his name on one tab and the way out on the other.
+fn dialogue_box(g: &mut Canvas) {
+    // Below the floor, so nothing from an earlier picture shows at the edges.
+    g.r(0, 146, 320, 54, 0);
     g.r(4, 143, 312, 54, 0);
     g.r(5, 144, 310, 52, 1);
     g.frame(5, 144, 310, 52, 10);
@@ -461,4 +495,281 @@ pub fn more(g: &mut Canvas) {
     g.r(301, 187, 5, 1, 13);
     g.r(302, 188, 3, 1, 13);
     g.p(303, 189, 13);
+}
+
+/// Fur sticking up from the crown, for a Weefy who hasn't slept. `x`, `y`
+/// and `sz` are the caller's head-unit conversions.
+fn tufts(g: &mut Canvas, x: &impl Fn(f32) -> i32, y: &impl Fn(f32) -> i32, sz: &impl Fn(f32) -> i32) {
+    for (x0, x1, y1) in [(-3.0, -6.0, -19.0), (0.5, 1.0, -20.5), (3.5, 7.0, -18.5)] {
+        g.line(x(x0), y(-13.0), x(x1), y(y1), sz(0.8) + 1, 6);
+    }
+    for (x0, x1, y1) in [(-3.0, -6.0, -19.0), (0.5, 1.0, -20.5), (3.5, 7.0, -18.5)] {
+        g.line(x(x0), y(-13.0), x(x1), y(y1), sz(0.8), 7);
+    }
+}
+
+/// Weefy from behind, his head centred on (`cx`, `cy`), in the head-sized
+/// units `weefy` uses. Sitting, the coat stops at the seat, which hides the
+/// rest; the chair and the hanging tail are the caller's.
+fn weefy_back(g: &mut Canvas, cx: i32, cy: i32, s: f32, sitting: bool) {
+    let sz = |v: f32| round(v * s);
+    let x = |v: f32| cx + sz(v);
+    let y = |v: f32| cy + sz(v);
+    let t = |v: f32| sz(v).max(1);
+
+    if !sitting {
+        for side in [-1.0, 1.0] {
+            g.r(x(side * 7.0) - sz(4.0), y(46.0), sz(8.0), sz(13.0), 6);
+            g.e(x(side * 8.0), y(60.0), sz(5.0), sz(2.5), 0);
+        }
+    }
+    // The back of the coat: rounded shoulders, a seam, a half-belt.
+    let hem = if sitting { 40.0 } else { 53.0 };
+    g.e(x(0.0), y(28.0), sz(16.0) + 1, sz(15.0) + 1, 12);
+    g.r(x(-16.0) - 1, y(28.0), sz(32.0) + 3, y(hem) - y(28.0) + 1, 12);
+    g.e(x(0.0), y(28.0), sz(16.0), sz(15.0), 10);
+    g.r(x(-16.0), y(28.0), sz(32.0) + 1, y(hem) - y(28.0), 10);
+    g.r(x(0.0), y(18.0), t(0.6), y(hem) - y(18.0), 11);
+    g.r(x(-8.0), y(36.0), sz(16.0) + 1, t(1.5), 11);
+    for side in [-1.0, 1.0] {
+        g.e(x(side * 6.0), y(36.7), t(0.6), t(0.6), 12);
+    }
+    if !sitting {
+        g.r(x(-16.0), y(53.0) - t(1.0), sz(32.0) + 1, t(1.0), 11);
+        // Arms hanging at his sides.
+        for side in [-1.0, 1.0] {
+            g.line(x(side * 14.0), y(20.0), x(side * 18.0), y(35.0), sz(3.5) + 1, 12);
+            g.line(x(side * 14.0), y(20.0), x(side * 18.0), y(35.0), sz(3.5), 10);
+            g.e(x(side * 18.9), y(38.3), sz(3.6), sz(3.6), 6);
+        }
+        // The tail, curling up from under the coat.
+        let seg = |i: i32| {
+            let k = i as f32 / 11.0;
+            (x(2.0 + 26.0 * k), y(47.0 - 24.0 * sin(k * 1.7)))
+        };
+        for i in 0..=11 {
+            let (tx, ty) = seg(i);
+            g.e(tx, ty, sz(5.0) + 1, sz(5.0) + 1, 6);
+        }
+        for i in 0..=11 {
+            let (tx, ty) = seg(i);
+            g.e(tx, ty, sz(5.0), sz(5.0), if i >= 10 { 6 } else if i % 3 == 1 { 9 } else { 8 });
+        }
+    }
+    // The collar.
+    g.e(x(0.0), y(14.0), sz(9.0), sz(4.0), 11);
+    // The backs of the ears are dark.
+    for side in [-1.0, 1.0] {
+        g.e(x(side * 14.0), y(-13.0), sz(7.0) + 1, sz(8.0) + 1, 6);
+        g.e(x(side * 14.0), y(-13.0), sz(7.0), sz(8.0), 10);
+        g.e(x(side * 14.0), y(-12.0), sz(5.0), sz(6.0), 6);
+    }
+    // The back of the head, rust under orange, and the glasses' arms
+    // going round to the ears.
+    g.e(x(0.0), y(0.0), sz(18.0) + 1, sz(15.0) + 1, 6);
+    g.e(x(0.0), y(0.0), sz(18.0), sz(15.0), 8);
+    g.e(x(0.0), y(3.0), sz(14.0), sz(11.0), 7);
+    for side in [-1.0, 1.0] {
+        g.line(x(side * 18.0), y(-3.0), x(side * 15.0), y(-6.0), sz(0.3), 1);
+    }
+    tufts(g, &x, &y, &sz);
+}
+
+/// The hanging tail of a sitting Weefy whose chair is centred on `cx`.
+fn tail_hanging(g: &mut Canvas, cx: i32, s: f32) {
+    let sz = |v: f32| round(v * s);
+    let seg = |i: i32| {
+        let k = i as f32 / 11.0;
+        (cx + sz(4.0 + 10.0 * k - 4.0 * sin(k * 3.0)), 118 + round(20.0 * k))
+    };
+    for i in 0..=11 {
+        let (tx, ty) = seg(i);
+        g.e(tx, ty, sz(5.0) + 1, sz(5.0) + 1, 6);
+    }
+    for i in 0..=11 {
+        let (tx, ty) = seg(i);
+        g.e(tx, ty, sz(5.0), sz(5.0), if i >= 10 { 6 } else if i % 3 == 1 { 9 } else { 8 });
+    }
+}
+
+/// An office chair seen from behind, centred on `cx`, its seat at y 112.
+fn chair(g: &mut Canvas, cx: i32) {
+    g.r(cx - 18, 79, 36, 30, 0);
+    g.r(cx - 17, 80, 34, 28, 6);
+    g.r(cx - 15, 82, 30, 2, 7);
+    for (dx, dy) in [(-8, 90), (0, 90), (8, 90), (-8, 99), (0, 99), (8, 99)] {
+        g.p(cx + dx, dy, 7);
+    }
+    g.r(cx - 2, 108, 5, 4, 12);
+    g.r(cx - 22, 111, 44, 7, 0);
+    g.r(cx - 21, 112, 42, 5, 6);
+    g.r(cx - 21, 112, 42, 1, 7);
+    g.r(cx - 2, 117, 5, 11, 12);
+    g.line(cx, 128, cx - 16, 134, 1, 12);
+    g.line(cx, 128, cx + 16, 134, 1, 12);
+    g.r(cx - 1, 128, 3, 8, 12);
+    for (dx, dy) in [(-16, 135), (16, 135), (0, 137)] {
+        g.e(cx + dx, dy, 2, 2, 0);
+    }
+}
+
+/// Where Weefy is in the lab he has let go.
+#[derive(Clone, Copy)]
+pub enum Slump {
+    /// In his chair, his back to you, looking out of the window.
+    Sitting,
+    /// Up, still with his back to you.
+    Standing,
+    /// Turned round, in a mood.
+    Facing(Mood),
+}
+
+/// The lab with the lights off and nobody tidying: rain on the window, the
+/// wall display dark, the flask knocked over, mugs, paper on the floor.
+pub fn messy(g: &mut Canvas, f: u32, who: Slump) {
+    // A dim wall, skirting board, tiled floor in shadow.
+    g.r(0, 0, 320, 110, 2);
+    g.d(0, 0, 320, 110, 1);
+    g.r(0, 110, 320, 4, 0);
+    for y in 0..4 {
+        for x in 0..20 {
+            g.r(x * 16, 114 + y * 8, 16, 8, if (x + y) % 2 == 1 { 12 } else { 11 });
+        }
+    }
+    g.d(0, 114, 320, 32, 1);
+
+    // The window: night, a moon, rain.
+    g.r(12, 8, 92, 72, 6);
+    g.r(15, 11, 86, 66, 1);
+    g.d(15, 61, 86, 16, 2);
+    for (sx, sy) in [(24, 18), (40, 30), (70, 16), (52, 22), (92, 44)] {
+        g.p(sx, sy, 11);
+    }
+    g.e(84, 24, 6, 6, 9);
+    g.e(87, 22, 5, 5, 1);
+    for i in 0..16u32 {
+        let rx = 16 + ((i * 37) % 84) as i32;
+        let ry = 11 + ((f * 7 + i * 23) % 64) as i32;
+        g.r(rx, ry, 1, 3, 12);
+    }
+    g.r(57, 11, 2, 66, 6);
+    g.r(15, 42, 86, 2, 6);
+    g.r(9, 78, 98, 4, 7);
+    g.r(9, 82, 98, 1, 6);
+
+    // The wall display, off, with a glare across it, a note stuck to it and
+    // its standby light.
+    g.r(114, 6, 196, 92, 6);
+    g.r(116, 8, 192, 88, 7);
+    g.r(119, 11, 186, 82, 0);
+    g.line(250, 14, 290, 54, 1, 1);
+    g.line(266, 14, 298, 46, 0, 1);
+    g.r(124, 16, 18, 16, 13);
+    for (w, dy) in [(12, 20), (10, 24), (7, 28)] {
+        g.r(127, dy, w, 1, 8);
+    }
+    g.r(114, 98, 196, 3, 6);
+    g.p(302, 99, if f % 8 < 4 { 14 } else { 6 });
+
+    // The bench: the oscilloscope flat, the flask on its side and what was
+    // in it dripping onto the floor, and mugs.
+    g.r(196, 124, 120, 4, 7);
+    g.r(196, 128, 120, 2, 6);
+    g.r(200, 130, 4, 16, 6);
+    g.r(308, 130, 4, 16, 6);
+    g.r(262, 104, 44, 20, 12);
+    g.r(264, 106, 26, 16, 0);
+    g.frame(264, 106, 26, 16, 11);
+    g.r(265, 114, 24, 1, 4);
+    g.e(297, 110, 2, 2, 11);
+    g.e(297, 118, 2, 2, 11);
+    // The flask lies with its base to the left and its neck to the right,
+    // a little of what was in it still along its lower side.
+    for i in 0..12 {
+        let half = 1 + (11 - i) * 4 / 11;
+        g.p(222 + i, 119 - half, 10);
+        g.p(222 + i, 119 + half, 10);
+        if i > 0 && half > 1 {
+            g.p(222 + i, 119 + half - 1, 4);
+        }
+    }
+    g.r(222, 114, 1, 11, 10);
+    g.r(234, 118, 6, 1, 10);
+    g.r(234, 120, 6, 1, 10);
+    g.r(240, 117, 1, 5, 10);
+    g.e(250, 123, 9, 1, 4);
+    g.r(250, 128, 1, 2, 4);
+    g.p(250, 130 + (f % 4) as i32 * 2, 5);
+    g.e(252, 140, 8, 1, 4);
+    for (mx, c) in [(204, 11), (212, 14), (246, 9)] {
+        g.r(mx, 116, 6, 8, c);
+        g.frame(mx + 6, 118, 3, 4, c);
+        g.r(mx + 1, 117, 4, 1, 6);
+    }
+
+    // On the floor.
+    for (px, py, w, h) in [(112, 128, 13, 8), (158, 134, 14, 7), (186, 118, 10, 6)] {
+        g.r(px, py, w, h, 9);
+        g.r(px + 2, py + 2, w - 4, 1, 12);
+        g.r(px + 2, py + 4, w - 6, 1, 12);
+    }
+    for (bx, by) in [(136, 138), (146, 124), (176, 140)] {
+        g.e(bx, by, 3, 2, 10);
+        g.p(bx - 1, by, 11);
+        g.p(bx + 1, by - 1, 11);
+    }
+
+    match who {
+        Slump::Sitting => {
+            weefy_back(g, 60, 56, 1.4, true);
+            chair(g, 60);
+            tail_hanging(g, 60, 1.4);
+        }
+        Slump::Standing => {
+            chair(g, 96);
+            weefy_back(g, 58, 50, 1.4, false);
+        }
+        Slump::Facing(mood) => {
+            chair(g, 96);
+            weefy(
+                g,
+                58,
+                50,
+                1.4,
+                &Pose {
+                    mood,
+                    arms: Arms::Down,
+                    blink: f % 14 == 13,
+                    wave_up: false,
+                    target: (0, 0),
+                    whole: true,
+                    tired: true,
+                },
+            );
+        }
+    }
+    dialogue_box(g);
+}
+
+/// Darkens the picture towards black in an ordered dither: `level` 0 leaves
+/// it, 16 makes it all black.
+pub fn darken(g: &mut Canvas, level: u32) {
+    const BAYER: [[u32; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
+    for y in 0..H {
+        for x in 0..W {
+            if BAYER[(y % 4) as usize][(x % 4) as usize] < level {
+                g.px[(y * W + x) as usize] = 0;
+            }
+        }
+    }
+}
+
+/// A banner on black: some time has passed.
+pub fn later(g: &mut Canvas) {
+    g.r(0, 0, 320, 200, 0);
+    g.r(0, 84, 320, 32, 15);
+    g.r(0, 86, 320, 1, 13);
+    g.r(0, 113, 320, 1, 13);
+    let line = "10 MINUTES LATER";
+    g.title((320 - text_width(line) * 2) / 2, 93, line, 13, 6, 2);
 }
